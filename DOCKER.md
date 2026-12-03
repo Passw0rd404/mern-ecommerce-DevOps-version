@@ -35,7 +35,7 @@ Use these card details to exercise the documented sandbox responses:
 
 | Result | Card number | Cardholder | Expiry | CVV |
 |---|---|---|---|---|
-| Approved | `5123450000000008` | John Doe | `06/25` | `100` |
+| Approved | `5123450000000008` | John Doe | `06/27` | `100` |
 | Declined | `5123450000000008` | John Doe | `05/25` | `100` |
 
 The supplied sandbox instructions describe expiry dates as response triggers; use these exact dates even though they are in the past. Kashier's test-card behavior can change, so consult its [developer documentation](https://developers.kashier.io/) if these outcomes no longer apply.
