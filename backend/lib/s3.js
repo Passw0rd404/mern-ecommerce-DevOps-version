@@ -15,7 +15,11 @@ if (!REGION || !BUCKET || !CDN_URL) {
 
 // no credentials here on purpose:
 // on EC2 the SDK uses the instance IAM role automatically
-const s3Client = new S3Client({ region: REGION });
+// S3_ENDPOINT is only set locally (MinIO). In production it is unset, so nothing changes.
+const s3Client = new S3Client({
+	region: REGION,
+	...(process.env.S3_ENDPOINT ? { endpoint: process.env.S3_ENDPOINT, forcePathStyle: true } : {}),
+});
 
 export const uploadToS3 = async (base64Image) => {
 	const buffer = Buffer.from(base64Image.replace(/^data:image\/\w+;base64,/, ""), "base64");

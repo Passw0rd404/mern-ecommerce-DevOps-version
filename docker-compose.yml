@@ -1,0 +1,124 @@
+services:
+  mongo:
+    image: mongo:7
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # local stand-in for the S3 app bucket
+  minio:
+    image: pgsty/silo:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    ports:
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+
+  # creates the bucket and makes products/* publicly readable (like CloudFront does in prod)
+  minio-init:
+    image: pgsty/mc:latest
+    depends_on:
+      - minio
+    entrypoint: >
+      /bin/sh -c "
+      until mc alias set local http://minio:9000 minioadmin minioadmin; do sleep 1; done;
+      mc mb --ignore-existing local/local-dev-bucket;
+      mc anonymous set download local/local-dev-bucket/products
+      "
+
+  backend:
+    image: node:24-bookworm-slim
+    working_dir: /app
+    command:
+      - sh
+      - -c
+      - |
+        test -x node_modules/.bin/nodemon || npm ci
+        if [ "$$USE_TUNNEL" = "true" ]; then
+          until URL=$(node -e "fetch('http://cloudflared:2000/quicktunnel').then(r=>r.json()).then(j=>console.log('https://'+j.hostname)).catch(()=>process.exit(1))"); do sleep 2; done
+          export CLIENT_URL="$$URL"
+          export CLOUDFRONT_URL="$$URL"
+          echo "Tunnel URL: $$CLIENT_URL"
+        fi
+        node docker/seed-admin.js
+        exec npx nodemon --legacy-watch --watch backend --exec "node --import ./tracing.js" backend/server.js
+    env_file: .env.docker
+    environment:
+      PORT: "5000"
+      MONGO_URI: mongodb://mongo:27017/ecommerce
+      REDIS_MODE: standalone
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      ACCESS_TOKEN_SECRET: local-dev-access-secret
+      REFRESH_TOKEN_SECRET: local-dev-refresh-secret
+      CLIENT_URL: http://localhost:5173
+      CLOUDFRONT_URL: http://localhost:5173
+      AWS_REGION: us-east-1
+      S3_BUCKET_NAME: local-dev-bucket
+      S3_ENDPOINT: http://minio:9000
+      AWS_ACCESS_KEY_ID: minioadmin
+      AWS_SECRET_ACCESS_KEY: minioadmin
+      OTEL_SERVICE_NAME: ecommerce-backend
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://lgtm:4318
+      OTEL_SDK_DISABLED: ${OTEL_SDK_DISABLED:-true}
+      USE_TUNNEL: ${USE_TUNNEL:-false}
+    volumes:
+      - .:/app
+      - backend_node_modules:/app/node_modules
+    depends_on:
+      mongo:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+
+  frontend:
+    image: node:24-bookworm-slim
+    working_dir: /app
+    command: sh -c "test -x node_modules/.bin/vite || npm ci; npm run dev -- --host 0.0.0.0"
+    environment:
+      VITE_PROXY_TARGET: http://backend:5000
+      VITE_S3_PROXY_TARGET: http://minio:9000
+      VITE_S3_BUCKET: local-dev-bucket
+    ports:
+      - "5173:5173"
+    volumes:
+      - ./frontend:/app
+      - frontend_node_modules:/app/node_modules
+    depends_on:
+      - backend
+
+  # optional: free quick tunnel so Kashier can reach the webhook (no account needed)
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    profiles: ["tunnel"]
+    command: tunnel --no-autoupdate --metrics 0.0.0.0:2000 --url http://frontend:5173
+
+  # optional: local Grafana + OTLP receiver (replaces Alloy + Grafana Cloud)
+  lgtm:
+    image: grafana/otel-lgtm:latest
+    profiles: ["observability"]
+    ports:
+      - "3000:3000"
+
+volumes:
+  mongo_data:
+  minio_data:
+  backend_node_modules:
+  frontend_node_modules:

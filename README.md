@@ -35,6 +35,10 @@ GitHub Actions workflows cover AMI creation, infrastructure apply and destroy, b
 
 ![Infrastructure CI/CD and lifecycle automation](./diagrams/cicd-2.png)
 
+## Local development with Docker Compose
+
+The repository includes a Docker Compose setup for running the app and its dependencies locally. See [Docker Compose local development](./DOCKER.md) for setup instructions, optional tunnel and observability profiles, and the default local admin account.
+
 ## Repository structure
 
 ```text
